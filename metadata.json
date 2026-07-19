@@ -1,0 +1,8 @@
+{
+  "name": "Moodle Scraper 2.0",
+  "description": "Extrae información sobre tareas y las organiza por semana deacuerdo a su fecha de cierre. Analiza tu desempeño según tus calificaciones disponibles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

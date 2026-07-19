@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 512 512">
+
+    <!-- Calendar body -->
+    <rect x="56"
+          y="72"
+          width="400"
+          height="384"
+          rx="80"
+          fill="#1F3B5B"/>
+
+    <!-- Header -->
+    <rect x="56"
+          y="72"
+          width="400"
+          height="120"
+          rx="80"
+          fill="#F58200"/>
+
+    <!-- Header bottom correction -->
+    <rect x="56"
+          y="132"
+          width="400"
+          height="60"
+          fill="#F58200"/>
+
+    <!-- Large check -->
+    <path d="M160 280
+             L225 345
+             L355 215"
+          fill="none"
+          stroke="#FFFFFF"
+          stroke-width="42"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+</svg>
