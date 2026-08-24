@@ -3,32 +3,11 @@ import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { TodoTask, MoodleNotification } from './types';
 
-export const isFirestoreEnabled = !!(
-  firebaseConfig &&
-  firebaseConfig.projectId &&
-  !firebaseConfig.projectId.includes('remixed-') &&
-  firebaseConfig.apiKey &&
-  !firebaseConfig.apiKey.includes('remixed-')
-);
-
-let app: any = null;
-let db: any = null;
-
-if (isFirestoreEnabled) {
-  try {
-    app = initializeApp(firebaseConfig);
-    db = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
-      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-      : getFirestore(app);
-  } catch (error) {
-    console.warn('Failed to initialize Firebase Firestore:', error);
-    db = null;
-  }
-} else {
-  console.log('Firebase/Firestore is not configured (or setup was declined). Operating in client-side Local Storage mode.');
-}
-
-export { db };
+const app = initializeApp(firebaseConfig);
+// CRITICAL: The app will break without this line
+export const db = firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+  : getFirestore(app);
 
 export enum OperationType {
   CREATE = 'create',
@@ -81,9 +60,6 @@ export interface UserCachedData {
  * Fetch a user's combined activities/tasks data Cache from Firestore
  */
 export async function fetchUserCacheFromFirestore(server: 'a' | 'b' | 'upsdt', username: string): Promise<UserCachedData | null> {
-  if (!isFirestoreEnabled || !db) {
-    return null;
-  }
   const docKey = getUserDocKey(server, username);
   const path = `user_data/${docKey}`;
   try {
@@ -108,9 +84,6 @@ export async function saveUserCacheToFirestore(
   lastSyncedTime: number | null,
   notifications?: MoodleNotification[]
 ): Promise<void> {
-  if (!isFirestoreEnabled || !db) {
-    return;
-  }
   const docKey = getUserDocKey(server, username);
   const path = `user_data/${docKey}`;
   

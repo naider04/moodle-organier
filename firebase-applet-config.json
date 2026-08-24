@@ -1,10 +1,10 @@
 {
-  "projectId": "remixed-project-id",
-  "appId": "remixed-app-id",
-  "apiKey": "remixed-api-key",
-  "authDomain": "remixed-auth-domain",
-  "firestoreDatabaseId": "remixed-firestore-database-id",
-  "storageBucket": "remixed-storage-bucket",
-  "messagingSenderId": "remixed-messaging-sender-id",
-  "measurementId": "remixed-measurement-id"
+  "projectId": "unemi-planificador",
+  "appId": "1:812879807403:web:14610965634d46e91cc8ee",
+  "apiKey": "AIzaSyD7ZE0trTp31fvwuHxwdaXbwDxc6zGwp2w",
+  "authDomain": "unemi-planificador.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "unemi-planificador.firebasestorage.app",
+  "messagingSenderId": "812879807403",
+  "measurementId": ""
 }
