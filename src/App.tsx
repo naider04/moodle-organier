@@ -36,6 +36,34 @@ export function mergeTasksLists(currentTasks: TodoTask[], newTasks: TodoTask[]):
   return merged;
 }
 
+const CURRENT_COURSES_STORAGE_KEY = 'unemi_current_courses';
+
+function loadCurrentCoursesMap(): Record<string, string[]> | null {
+  try {
+    const raw = localStorage.getItem(CURRENT_COURSES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes tasks from courses the user is no longer enrolled in (e.g. previous
+ * semester subjects). Manual tasks and tasks without a course are preserved.
+ */
+export function pruneStaleCourseTasks(tasks: TodoTask[], currentCourses: Record<string, string[]> | null): TodoTask[] {
+  if (!currentCourses || Object.keys(currentCourses).length === 0) return tasks;
+  return tasks.filter(t => {
+    if (!t.moodleUsername || !t.moodleServer || t.type === 'MANUAL') return true;
+    const courseKey = `${t.moodleServer}_${t.moodleUsername.trim().toLowerCase()}`;
+    const freshIds = currentCourses[courseKey];
+    if (!freshIds || freshIds.length === 0) return true;
+    if (!t.courseId) return true;
+    return freshIds.includes(String(t.courseId));
+  });
+}
+
 const isStatusSubmittedLocal = (estadoEntrega: string | null | undefined): boolean => {
   if (!estadoEntrega) return false;
   const estLower = estadoEntrega.toLowerCase();
@@ -106,7 +134,6 @@ export default function App() {
   // Alert and Loading states for Activity detail fetching/opening
   const [showConnectionsAlert, setShowConnectionsAlert] = useState<boolean>(false);
   const [isShaking, setIsShaking] = useState<boolean>(false);
-  const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
 
   // Sync state between accounts list changes and developer view
   useEffect(() => {
@@ -602,7 +629,7 @@ export default function App() {
       }
       setSessions(loadedSessions);
 
-      const cachedTasks = localStorage.getItem('unemi_tasks');
+      const cachedTasks = localStorage.getItem('unemi_tasks_v2');
       let localTasks: TodoTask[] = [];
       if (cachedTasks) {
         localTasks = JSON.parse(cachedTasks);
@@ -662,7 +689,7 @@ export default function App() {
       const loadAllFirestoreCaches = async () => {
         if (loadedSessions.length === 0) {
           setTasks(localTasks);
-          localStorage.setItem('unemi_tasks', JSON.stringify(localTasks));
+          localStorage.setItem('unemi_tasks_v2', JSON.stringify(localTasks));
           setNotifications(localNotifications);
           localStorage.setItem('unemi_notifications', JSON.stringify(localNotifications));
           setIsDbLoaded(true);
@@ -705,8 +732,9 @@ export default function App() {
             }
           }
 
-          setTasks(mergedTasks);
-          localStorage.setItem('unemi_tasks', JSON.stringify(mergedTasks));
+          const prunedMerged = pruneStaleCourseTasks(mergedTasks, loadCurrentCoursesMap());
+          setTasks(prunedMerged);
+          localStorage.setItem('unemi_tasks_v2', JSON.stringify(prunedMerged));
           setNotifications(mergedNotifications);
           localStorage.setItem('unemi_notifications', JSON.stringify(mergedNotifications));
           if (maxSyncTime) {
@@ -734,8 +762,9 @@ export default function App() {
   useEffect(() => {
     if (!isDbLoaded) return;
     const timer = setTimeout(() => {
+      const prunedTasks = pruneStaleCourseTasks(tasks, loadCurrentCoursesMap());
       sessions.forEach(s => {
-        saveUserCacheToFirestore(s.server, s.username, tasks, lastSyncedTime, notifications)
+        saveUserCacheToFirestore(s.server, s.username, prunedTasks, lastSyncedTime, notifications)
           .catch(err => console.error(`Error auto-saving cache to Firestore for ${s.username}:`, err));
       });
     }, 10000); // 10s debounce to avoid exhausting Firestore write streams during high-frequency syncs
@@ -867,8 +896,8 @@ export default function App() {
     // 2. Merge and set fetched tasks
     if (fetchedTasks.length > 0) {
       setTasks(prevTasks => {
-        const merged = mergeTasksLists(prevTasks, fetchedTasks);
-        localStorage.setItem('unemi_tasks', JSON.stringify(merged));
+        const merged = pruneStaleCourseTasks(mergeTasksLists(prevTasks, fetchedTasks), loadCurrentCoursesMap());
+        localStorage.setItem('unemi_tasks_v2', JSON.stringify(merged));
         return merged;
       });
     }
@@ -954,18 +983,18 @@ export default function App() {
       task.id === id ? { ...task, completed: !task.completed } : task
     );
     setTasks(updated);
-    localStorage.setItem('unemi_tasks', JSON.stringify(updated));
+    localStorage.setItem('unemi_tasks_v2', JSON.stringify(updated));
   };
 
   const onDeleteTask = (id: string) => {
     const updated = tasks.filter(task => task.id !== id);
     setTasks(updated);
-    localStorage.setItem('unemi_tasks', JSON.stringify(updated));
+    localStorage.setItem('unemi_tasks_v2', JSON.stringify(updated));
   };
 
   const onClearAgenda = () => {
     setTasks([]);
-    localStorage.removeItem('unemi_tasks');
+    localStorage.removeItem('unemi_tasks_v2');
   };
 
   const [timeTick, setTimeTick] = useState(0);
@@ -1004,7 +1033,7 @@ export default function App() {
         const incomingTitle = nt.title || '';
         const isGeneric = (t: string) => {
           const l = (t || '').toLowerCase();
-          return l.includes('continuar') || l.includes('volver') || l.includes('regresar') || l.includes('siguiente') || l === 'ver' || l === 'ir' || l === 'ir a';
+          return l.includes('continuar') || l.includes('volver') || l.includes('regresar') || l.includes('siguiente') || l === 'ver' || l === 'ir' || l === 'ir a' || l === 'resume' || l === 'reanudar' || l === 'review' || l === 'revisar';
         };
         const updatedTitle = (!isGeneric(incomingTitle) || isGeneric(currentTitle)) ? incomingTitle : currentTitle;
 
@@ -1034,7 +1063,7 @@ export default function App() {
     });
 
     setTasks(merged);
-    localStorage.setItem('unemi_tasks', JSON.stringify(merged));
+    localStorage.setItem('unemi_tasks_v2', JSON.stringify(merged));
   };
 
   const handleSaveManualTask = (newTask: TodoTask) => {
@@ -1045,7 +1074,7 @@ export default function App() {
     }
     const updated = [updatedTask, ...tasks];
     setTasks(updated);
-    localStorage.setItem('unemi_tasks', JSON.stringify(updated));
+    localStorage.setItem('unemi_tasks_v2', JSON.stringify(updated));
   };
 
   // Poll background sync helper
@@ -1111,7 +1140,7 @@ export default function App() {
                 merged.push(srvTask);
               }
             });
-            localStorage.setItem('unemi_tasks', JSON.stringify(merged));
+            localStorage.setItem('unemi_tasks_v2', JSON.stringify(merged));
             return merged;
           });
         }
@@ -1159,10 +1188,24 @@ export default function App() {
                 merged.push(srvTask);
               }
             });
-            localStorage.setItem('unemi_tasks', JSON.stringify(merged));
+            localStorage.setItem('unemi_tasks_v2', JSON.stringify(merged));
             return merged;
           });
         }
+        // Prune tasks from courses no longer enrolled (e.g. previous semester subjects)
+        if (job.currentCourses && Object.keys(job.currentCourses).length > 0) {
+          localStorage.setItem(CURRENT_COURSES_STORAGE_KEY, JSON.stringify(job.currentCourses));
+          setTasks(prevTasks => {
+            const pruned = pruneStaleCourseTasks(prevTasks, job.currentCourses!);
+            const removedCount = prevTasks.length - pruned.length;
+            if (removedCount > 0) {
+              console.log(`Pruned ${removedCount} task(s) from courses no longer enrolled.`);
+            }
+            localStorage.setItem('unemi_tasks_v2', JSON.stringify(pruned));
+            return pruned;
+          });
+        }
+
         const currentActiveSyncKey = localStorage.getItem('unemi_sync_key');
         if (currentActiveSyncKey === key) {
           localStorage.removeItem('unemi_sync_key');
@@ -1632,7 +1675,7 @@ export default function App() {
             if (matchIdx !== -1) {
               copy[matchIdx] = updatedTask;
             }
-            localStorage.setItem('unemi_tasks', JSON.stringify(copy));
+            localStorage.setItem('unemi_tasks_v2', JSON.stringify(copy));
             return copy;
           });
         }
@@ -1695,51 +1738,9 @@ export default function App() {
     }
   };
 
-  const handleViewHtml = async (task: TodoTask) => {
-    if (!task.activityUrl || !task.moodleUsername || !task.moodleServer) return;
-    const matchSess = sessions.find(s => s.username.toLowerCase() === task.moodleUsername?.toLowerCase() && s.server === task.moodleServer);
-    if (!matchSess) {
-      if (!showConnectionsAlert) {
-        setShowConnectionsAlert(true);
-      } else {
-        setIsShaking(true);
-        setTimeout(() => setIsShaking(false), 500);
-      }
-      return;
-    }
-    
-    setViewingTaskId(task.id);
-    try {
-      const apiBase = import.meta.env.VITE_API_URL || '';
-      const res = await fetch(`${apiBase}/api/moodle/download-raw`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          moodleSession: matchSess.cookies,
-          server: matchSess.server,
-          url: task.activityUrl
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.html) {
-        const blob = new Blob([data.html], { type: 'text/html;charset=utf-8' });
-        const urlObj = window.URL.createObjectURL(blob);
-        const w = window.open(urlObj, '_blank');
-        if (!w) {
-          const a = document.createElement('a');
-          a.href = urlObj;
-          a.target = '_blank';
-          a.click();
-        }
-      } else {
-        alert(data.error || 'Error al obtener la página de Moodle.');
-      }
-    } catch (err) {
-      console.error('Error viewing HTML:', err);
-      alert('Error de red al intentar cargar la página.');
-    } finally {
-      setViewingTaskId(null);
-    }
+  const handleViewHtml = (task: TodoTask) => {
+    if (!task.activityUrl) return;
+    window.open(task.activityUrl, '_blank', 'noopener,noreferrer');
   };
 
   // Metrics Calculations
@@ -2367,7 +2368,6 @@ export default function App() {
               onViewHtml={handleViewHtml}
               filterCourseIdTrigger={timelineFilterCourseId}
               onClearFilterCourseIdTrigger={() => setTimelineFilterCourseId(null)}
-              viewingTaskId={viewingTaskId}
             />
           )}
 

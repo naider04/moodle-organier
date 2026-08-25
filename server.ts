@@ -385,59 +385,27 @@ app.post('/api/moodle/courses', async (req, res) => {
 
   const { cookies: cookieString, wstoken } = parseSession(moodleSession);
 
-  if (wstoken) {
-    try {
-      const siteInfo = await callMoodleWS(base, wstoken, 'core_webservice_get_site_info');
-      const userid = siteInfo.userid;
-      const wsCourses = await callMoodleWS(base, wstoken, 'core_enrol_get_users_courses', { userid });
-      if (Array.isArray(wsCourses)) {
-        const courses = wsCourses.map((c: any) => {
-          const id = String(c.id);
-          const text = c.displayname || c.fullname || c.shortname;
-          const url = `${base}/course/view.php?id=${id}`;
-          return { id, text, url };
-        });
-        return res.json({ courses });
-      }
-    } catch (wsErr: any) {
-      console.warn(`WS courses fetch failed, falling back to scraping:`, wsErr.message);
-    }
+  if (!wstoken) {
+    return res.status(401).json({ error: 'La sesión no tiene token de Moodle WS. Reconecta la cuenta para obtenerlo.' });
   }
 
   try {
-    const dashboardHtml = await fetchMoodleHtml(`${base}/my/`, cookieString);
-    const $ = cheerio.load(dashboardHtml);
-    const courses: { id: string; text: string; url: string }[] = [];
-
-    // Capture links matching standard courses
-    $('a[href]').each((_, elem) => {
-      const text = $(elem).text().trim();
-      const href = $(elem).attr('href') || '';
-      
-      const isMoodleFormat = /\s*-\s*\[[^\]]+\]\s*-\s*/.test(text);
-      const isCourseUrl = href.includes('course/view.php');
-
-      if ((isMoodleFormat || (isCourseUrl && text.length > 6)) && !text.includes('Área personal') && !text.includes('Dashboard')) {
-        const fullUrl = href.startsWith('http') ? href : new URL(href, base).toString();
-        const idMatch = href.match(/id=(\d+)/);
-        const id = idMatch ? idMatch[1] : href;
-        
-        if (!courses.some(c => c.id === id)) {
-          courses.push({ id, text, url: fullUrl });
-        }
-      }
-    });
-
-    return res.json({ courses });
-  } catch (err: any) {
-    const lowerMsg = (err.message || '').toLowerCase();
-    const isSessionExpired = lowerMsg.includes('expiró') || lowerMsg.includes('expirada') || lowerMsg.includes('expirado') || lowerMsg.includes('inválida') || lowerMsg.includes('invalida') || lowerMsg.includes('sesión') || lowerMsg.includes('sesion') || lowerMsg.includes('redirect');
-    if (isSessionExpired) {
-      console.warn('Courses expected session separation:', err.message);
-      return res.status(401).json({ error: err.message });
+    const siteInfo = await callMoodleWS(base, wstoken, 'core_webservice_get_site_info');
+    const userid = siteInfo.userid;
+    const wsCourses = await callMoodleWS(base, wstoken, 'core_enrol_get_users_courses', { userid });
+    if (Array.isArray(wsCourses)) {
+      const courses = wsCourses.map((c: any) => {
+        const id = String(c.id);
+        const text = c.displayname || c.fullname || c.shortname;
+        const url = `${base}/course/view.php?id=${id}`;
+        return { id, text, url };
+      });
+      return res.json({ courses });
     }
-    console.error('Courses error:', err);
-    return res.status(500).json({ error: err.message });
+    return res.status(502).json({ error: 'Respuesta inesperada del servicio WS de Moodle al listar cursos.' });
+  } catch (wsErr: any) {
+    console.error('WS courses fetch failed:', wsErr.message);
+    return res.status(502).json({ error: `No se pudo obtener las materias vía API de Moodle: ${wsErr.message}` });
   }
 });
 
@@ -455,6 +423,10 @@ app.post('/api/moodle/course-activities', async (req, res) => {
   const { cookies: cookieString, wstoken } = parseSession(moodleSession);
   const courseIdMatch = courseUrl.match(/id=(\d+)/);
   const courseId = courseIdMatch ? courseIdMatch[1] : '';
+
+  if (!wstoken) {
+    return res.status(401).json({ error: 'La sesión no tiene token de Moodle WS. Reconecta la cuenta para obtenerlo.' });
+  }
 
   if (wstoken && courseId) {
     try {
@@ -525,9 +497,12 @@ app.post('/api/moodle/course-activities', async (req, res) => {
         return res.json({ activities, sections });
       }
     } catch (wsErr: any) {
-      console.warn(`WS course activities failed, falling back to scraping:`, wsErr.message);
+      console.error('WS course activities failed:', wsErr.message);
+      return res.status(502).json({ error: `No se pudo obtener las actividades vía API de Moodle: ${wsErr.message}` });
     }
   }
+
+  return res.status(502).json({ error: 'No se pudo obtener las actividades de este curso vía API de Moodle.' });
 
   try {
     const courseHtml = await fetchMoodleHtml(courseUrl, cookieString);
@@ -647,7 +622,7 @@ app.post('/api/moodle/course-activities', async (req, res) => {
 
         // Handle generic labels like "Continuar" by resolving the container title header
         const testLower = name.trim().toLowerCase();
-        const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento'];
+        const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento', 'resume', 'reanudar', 'review', 'revisar'];
         if (!name || name.length < 2 || genericFilters.includes(testLower)) {
           const actualHeading = $activity.find('.activityname, .instancename, a.aalink, h3, h4, h5, .section-title').first();
           if (actualHeading.length > 0) {
@@ -669,7 +644,7 @@ app.post('/api/moodle/course-activities', async (req, res) => {
           'siguiente', 'anterior', 'atras', 'cancelar', 
           'start', 'comenzar', 'intentar', 'iniciar', 'ir a',
           'ver', 'entrar', 'access', 'descargar', 'download',
-          'click', 'clic', 'aquí', 'aqui'
+          'click', 'clic', 'aquí', 'aqui', 'resume', 'reanudar', 'review', 'revisar'
         ];
         if (
           genericWords.some(gen => lowerName === gen || lowerName === `${gen}...` || lowerName === `...${gen}`) ||
@@ -781,7 +756,7 @@ app.post('/api/moodle/course-activities', async (req, res) => {
         
         // Handle generic labels like "Continuar" by resolving the container title header
         const testLower = name.trim().toLowerCase();
-        const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento'];
+        const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento', 'resume', 'reanudar', 'review', 'revisar'];
         if (!name || name.length < 2 || genericFilters.includes(testLower)) {
           const parentActivity = page$(elem).closest('.activity');
           if (parentActivity.length > 0) {
@@ -806,7 +781,7 @@ app.post('/api/moodle/course-activities', async (req, res) => {
           'siguiente', 'anterior', 'atras', 'cancelar', 
           'start', 'comenzar', 'intentar', 'iniciar', 'ir a',
           'ver', 'entrar', 'access', 'descargar', 'download',
-          'click', 'clic', 'aquí', 'aqui'
+          'click', 'clic', 'aquí', 'aqui', 'resume', 'reanudar', 'review', 'revisar'
         ];
         if (
           genericWords.some(gen => lowerName === gen || lowerName === `${gen}...` || lowerName === `...${gen}`) ||
@@ -937,6 +912,10 @@ app.post('/api/moodle/activity-details', async (req, res) => {
   const { cookies: cookieString, wstoken } = parseSession(moodleSession);
   const cmidMatch = activityUrl.match(/id=(\d+)/);
   const cmid = cmidMatch ? parseInt(cmidMatch[1], 10) : null;
+
+  if (!wstoken || !cmid) {
+    return res.status(401).json({ error: 'La sesión no tiene token de Moodle WS o la URL no es válida. Reconecta la cuenta para obtenerlo.' });
+  }
 
   if (wstoken && cmid) {
     try {
@@ -1136,9 +1115,12 @@ app.post('/api/moodle/activity-details', async (req, res) => {
 
       return res.json({ details: info });
     } catch (wsErr: any) {
-      console.warn(`WS activity details failed, falling back to scraping:`, wsErr.message);
+      console.error('WS activity details failed:', wsErr.message);
+      return res.status(502).json({ error: `No se pudo obtener el detalle vía API de Moodle: ${wsErr.message}` });
     }
   }
+
+  return res.status(502).json({ error: 'No se pudo obtener el detalle de la actividad vía API de Moodle.' });
 
   try {
     const activityHtml = await fetchMoodleHtml(activityUrl, cookieString);
@@ -1803,6 +1785,7 @@ interface SyncJob {
   logs?: SyncLogEntry[];
   expiredSessions?: { username: string; server: 'a' | 'b' | 'upsdt' }[];
   validSessionCount?: number;
+  currentCourses?: Record<string, string[]>;
 }
 
 const syncJobs = new Map<string, SyncJob>();
@@ -1905,8 +1888,16 @@ async function runBackgroundSync(key: string, sessions: any[]) {
             continue;
           }
         } catch (wsErr: any) {
-          addLog(job, 'warn', `[WS_DASHBOARD_FAIL] WS siteinfo/courses failed, falling back to scraping: ${wsErr.message}`, Date.now() - startDash);
+          addLog(job, 'error', `[WS_DASHBOARD_FAIL] WS siteinfo/courses failed for ${sess.username}: ${wsErr.message}`, Date.now() - startDash);
+          job.expiredSessions.push({ username: sess.username, server: sess.server });
+          invalidSessions.push(`${sess.username} (${wsErr.message})`);
+          continue;
         }
+      } else {
+        addLog(job, 'error', `[WS_NO_TOKEN] Session for ${sess.username} has no Moodle WS token`, startDash);
+        job.expiredSessions.push({ username: sess.username, server: sess.server });
+        invalidSessions.push(`${sess.username} (no WS token)`);
+        continue;
       }
 
       try {
@@ -1956,6 +1947,14 @@ async function runBackgroundSync(key: string, sessions: any[]) {
     }
   
     job.validSessionCount = validSessionCount;
+    job.currentCourses = {};
+    for (const { sessIdx, courses } of coursesBySession) {
+      const sess = sessions[sessIdx];
+      if (sess && Array.isArray(courses)) {
+        const courseKey = `${sess.server}_${String(sess.username || '').trim().toLowerCase()}`;
+        job.currentCourses[courseKey] = courses.map((c: any) => String(c.id));
+      }
+    }
 
     if (validSessionCount === 0) {
       addLog(job, 'error', `[SYNC_ABORT] CRITICAL_ERROR="Zero active sessions matched" | ATOMS_CHECKED=${sessions.length} | EXPIRED_ACCOUNTS="${invalidSessions.join(', ')}"`);
@@ -2152,8 +2151,12 @@ async function runBackgroundSync(key: string, sessions: any[]) {
               continue; // Skip scraping for this course!
             }
           } catch (wsErr: any) {
-            addLog(job, 'warn', `[WS_COURSE_FAIL] WS activities fetch failed for ${course.text}, falling back to scraping: ${wsErr.message}`, Date.now() - courseStart);
+            addLog(job, 'error', `[WS_COURSE_FAIL] WS activities fetch failed for ${course.text}: ${wsErr.message}`, Date.now() - courseStart);
+            continue;
           }
+        } else {
+          addLog(job, 'error', `[WS_NO_TOKEN] Session for ${sess.username} has no Moodle WS token, skipping course ${course.text}`, courseStart);
+          continue;
         }
 
         try {
@@ -2240,7 +2243,7 @@ async function runBackgroundSync(key: string, sessions: any[]) {
               }
 
               const testLower = name.trim().toLowerCase();
-              const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento'];
+              const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento', 'resume', 'reanudar', 'review', 'revisar'];
               if (!name || name.length < 2 || genericFilters.includes(testLower)) {
                 const actualHeading = $activity.find('.activityname, .instancename, a.aalink, h3, h4, h5, .section-title').first();
                 if (actualHeading.length > 0) {
@@ -2262,7 +2265,7 @@ async function runBackgroundSync(key: string, sessions: any[]) {
                 'siguiente', 'anterior', 'atras', 'cancelar', 
                 'start', 'comenzar', 'intentar', 'iniciar', 'ir a',
                 'ver', 'entrar', 'access', 'descargar', 'download',
-                'click', 'clic', 'aquí', 'aqui'
+                'click', 'clic', 'aquí', 'aqui', 'resume', 'reanudar', 'review', 'revisar'
               ];
               if (
                 genericWords.some(gen => lowerName === gen || lowerName === `${gen}...` || lowerName === `...${gen}`) ||
@@ -2362,7 +2365,7 @@ async function runBackgroundSync(key: string, sessions: any[]) {
               }
 
               const testLower = name.trim().toLowerCase();
-              const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento'];
+              const genericFilters = ['continuar', 'continue', 'intentar', 'iniciar', 'ver', 'entrar', 'comenzar', 'continuar el último intento', 'resume', 'reanudar', 'review', 'revisar'];
               if (!name || name.length < 2 || genericFilters.includes(testLower)) {
                 const parentActivity = page$(elem).closest('.activity');
                 if (parentActivity.length > 0) {
@@ -2387,7 +2390,7 @@ async function runBackgroundSync(key: string, sessions: any[]) {
                 'siguiente', 'anterior', 'atras', 'cancelar', 
                 'start', 'comenzar', 'intentar', 'iniciar', 'ir a',
                 'ver', 'entrar', 'access', 'descargar', 'download',
-                'click', 'clic', 'aquí', 'aqui'
+                'click', 'clic', 'aquí', 'aqui', 'resume', 'reanudar', 'review', 'revisar'
               ];
               if (
                 genericWords.some(gen => lowerName === gen || lowerName === `${gen}...` || lowerName === `...${gen}`) ||
@@ -2612,6 +2615,10 @@ async function runBackgroundSync(key: string, sessions: any[]) {
       const cmidMatch = currentItem.activityUrl.match(/id=(\d+)/);
       const cmid = cmidMatch ? parseInt(cmidMatch[1], 10) : null;
       const base = baseUrls[currentItem.sessionIndex];
+
+      if (!wstoken || !cmid || !base) {
+        throw new Error(`No Moodle WS token available for session ${sess?.username}, cannot fetch details via API`);
+      }
 
       if (wstoken && cmid && base) {
         try {
@@ -2849,7 +2856,7 @@ async function runBackgroundSync(key: string, sessions: any[]) {
           }
           return; // WS path fully done!
         } catch (wsErr: any) {
-          addLog(job, 'warn', `[WS_DETAIL_PARSE_FAIL] WS details fetch failed for ${currentItem.activityName}, falling back to scraping: ${wsErr.message}`, Date.now() - taskStart);
+          throw new Error(`WS details fetch failed for ${currentItem.activityName}: ${wsErr.message}`);
         }
       }
 
